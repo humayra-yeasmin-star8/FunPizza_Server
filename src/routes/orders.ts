@@ -8,6 +8,7 @@ import {
   orderStatuses,
   publishedMenu,
   users,
+  type MenuDoc,
   type OrderDoc,
   type UserDoc,
 } from "../config/db.js"
@@ -24,6 +25,30 @@ const MAX_MESSAGE = 500
 
 const duplicateMessage =
   "You already have an active order for this item on that date"
+
+/** The parts of an order both people may see. */
+function toOrder(order: OrderDoc) {
+  return {
+    id: order._id,
+    menuItemId: order.menuItemId,
+    itemName: order.itemName,
+    price: order.price,
+    deliveryDate: order.deliveryDate,
+    deliveryAddress: order.deliveryAddress,
+    message: order.message,
+    status: order.status,
+    createdAt: order.createdAt,
+  }
+}
+
+/** The photo and category come from the menu item, which may be gone. */
+function toPhoto(item: MenuDoc | null | undefined) {
+  return { image: item?.image || null, category: item?.category ?? "pizzas" }
+}
+
+function toPerson(person: UserDoc | null | undefined) {
+  return person ? { name: person.name, email: person.email } : null
+}
 
 /** One page of orders, newest first, with the other person's details. */
 async function listOrders(
@@ -44,27 +69,26 @@ async function listOrders(
     .limit(limit)
     .toArray()
 
-  const people = await users
-    .find({ _id: { $in: items.map((item) => item[otherPerson]) } })
-    .toArray()
+  const [people, menuItems] = await Promise.all([
+    users
+      .find({ _id: { $in: items.map((item) => item[otherPerson]) } })
+      .toArray(),
+    menu.find({ _id: { $in: items.map((item) => item.menuItemId) } }).toArray(),
+  ])
   const peopleById = new Map<string, UserDoc>(
     people.map((person) => [String(person._id), person])
+  )
+  const menuById = new Map<string, MenuDoc>(
+    menuItems.map((item) => [String(item._id), item])
   )
 
   return {
     items: items.map((item) => ({
       order: {
-        id: item._id,
-        menuItemId: item.menuItemId,
-        itemName: item.itemName,
-        price: item.price,
-        deliveryDate: item.deliveryDate,
-        deliveryAddress: item.deliveryAddress,
-        message: item.message,
-        status: item.status,
-        createdAt: item.createdAt,
+        ...toOrder(item),
+        ...toPhoto(menuById.get(String(item.menuItemId))),
       },
-      person: peopleById.get(String(item[otherPerson])),
+      person: toPerson(peopleById.get(String(item[otherPerson]))),
     })),
     total,
     page,
@@ -82,10 +106,22 @@ ordersRouter.get("/", async (req, res) => {
   res.json({
     items: items.map(({ order, person }) => ({
       ...order,
-      vendor: person?.name ?? null,
+      vendor: person,
     })),
     ...rest,
   })
+})
+
+/** How many orders the signed-in user placed, for their dashboard. */
+ordersRouter.get("/overview", async (req, res) => {
+  const customerId = req.user!._id
+  const [total, pending, accepted, rejected] = await Promise.all([
+    orders.countDocuments({ customerId }),
+    orders.countDocuments({ customerId, status: "pending" }),
+    orders.countDocuments({ customerId, status: "accepted" }),
+    orders.countDocuments({ customerId, status: "rejected" }),
+  ])
+  res.json({ total, pending, accepted, rejected })
 })
 
 /** Orders customers placed with the signed-in vendor. */
@@ -98,10 +134,27 @@ ordersRouter.get("/received", requireRole("vendor"), async (req, res) => {
   res.json({
     items: items.map(({ order, person }) => ({
       ...order,
-      customer: person ? { name: person.name, email: person.email } : null,
+      customer: person,
     })),
     ...rest,
   })
+})
+
+/** One order the signed-in user placed. */
+ordersRouter.get("/:id", async (req, res) => {
+  const _id = parseId(req.params.id, res)
+  if (!_id) return
+
+  const order = await orders.findOne({ _id, customerId: req.user!._id })
+  if (!order) {
+    res.status(404).json({ message: "Order not found" })
+    return
+  }
+  const [item, vendor] = await Promise.all([
+    menu.findOne({ _id: order.menuItemId }),
+    users.findOne({ _id: order.vendorId }),
+  ])
+  res.json({ ...toOrder(order), ...toPhoto(item), vendor: toPerson(vendor) })
 })
 
 /**

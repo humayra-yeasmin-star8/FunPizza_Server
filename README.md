@@ -55,6 +55,8 @@ These need a signed-in user. Lists take `page` and `status` (`pending`,
 | Route                      | Purpose                                                                                      |
 | -------------------------- | -------------------------------------------------------------------------------------------- |
 | `GET /api/orders`          | Orders you placed                                                                            |
+| `GET /api/orders/overview` | How many orders you placed: total, pending, accepted and rejected                             |
+| `GET /api/orders/:id`      | One order you placed                                                                         |
 | `GET /api/orders/received` | Orders customers placed with you (vendors only)                                              |
 | `POST /api/orders`         | Place an order (`menuItemId`, `deliveryDate`, `deliveryAddress`, optional `message`)         |
 | `PATCH /api/orders/:id`    | Answer a pending order (`status`): vendors accept or reject it, customers cancel it          |
