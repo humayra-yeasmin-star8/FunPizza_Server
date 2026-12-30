@@ -7,6 +7,7 @@ import {
   type TransactionDoc,
   type TransactionStatus,
 } from "../../config/db.js"
+import { displayName } from "../../lib/people.js"
 import { paginate } from "../../lib/query.js"
 
 export const adminTransactionsRouter = Router()
@@ -41,9 +42,10 @@ adminTransactionsRouter.get("/", async (req, res) => {
       const vendor = vendorsById.get(String(item.vendorId))
       return {
         id: item._id,
-        vendor: vendor ? { name: vendor.name, email: vendor.email } : null,
+        vendor: vendor ? { name: displayName(vendor), email: vendor.email } : null,
         plan: item.plan,
         amount: item.amount,
+        currency: item.currency,
         status: item.status,
         createdAt: item.createdAt,
       }

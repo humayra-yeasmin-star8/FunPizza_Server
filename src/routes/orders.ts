@@ -13,6 +13,8 @@ import {
   type UserDoc,
 } from "../config/db.js"
 import { deliveryDateError } from "../lib/delivery-date.js"
+import { ordersByDay } from "../lib/order-stats.js"
+import { displayName } from "../lib/people.js"
 import { paginate, parseId } from "../lib/query.js"
 import { requireRole, verifyToken } from "../middleware/auth.js"
 
@@ -30,7 +32,7 @@ const duplicateMessage =
 function toOrder(order: OrderDoc) {
   return {
     id: order._id,
-    menuItemId: order.menuItemId,
+    itemId: order.itemId,
     itemName: order.itemName,
     price: order.price,
     deliveryDate: order.deliveryDate,
@@ -43,11 +45,14 @@ function toOrder(order: OrderDoc) {
 
 /** The photo and category come from the menu item, which may be gone. */
 function toPhoto(item: MenuDoc | null | undefined) {
-  return { image: item?.image || null, category: item?.category ?? "pizzas" }
+  return {
+    image: item?.images?.[0] ?? null,
+    category: item?.category ?? "classic",
+  }
 }
 
 function toPerson(person: UserDoc | null | undefined) {
-  return person ? { name: person.name, email: person.email } : null
+  return person ? { name: displayName(person), email: person.email } : null
 }
 
 /** One page of orders, newest first, with the other person's details. */
@@ -73,7 +78,7 @@ async function listOrders(
     users
       .find({ _id: { $in: items.map((item) => item[otherPerson]) } })
       .toArray(),
-    menu.find({ _id: { $in: items.map((item) => item.menuItemId) } }).toArray(),
+    menu.find({ _id: { $in: items.map((item) => item.itemId) } }).toArray(),
   ])
   const peopleById = new Map<string, UserDoc>(
     people.map((person) => [String(person._id), person])
@@ -86,7 +91,7 @@ async function listOrders(
     items: items.map((item) => ({
       order: {
         ...toOrder(item),
-        ...toPhoto(menuById.get(String(item.menuItemId))),
+        ...toPhoto(menuById.get(String(item.itemId))),
       },
       person: toPerson(peopleById.get(String(item[otherPerson]))),
     })),
@@ -115,13 +120,23 @@ ordersRouter.get("/", async (req, res) => {
 /** How many orders the signed-in user placed, for their dashboard. */
 ordersRouter.get("/overview", async (req, res) => {
   const customerId = req.user!._id
-  const [total, pending, accepted, rejected] = await Promise.all([
+  const [total, pending, accepted, rejected, cancelled, byDay] =
+    await Promise.all([
     orders.countDocuments({ customerId }),
     orders.countDocuments({ customerId, status: "pending" }),
     orders.countDocuments({ customerId, status: "accepted" }),
     orders.countDocuments({ customerId, status: "rejected" }),
+    orders.countDocuments({ customerId, status: "cancelled" }),
+    ordersByDay({ customerId }),
   ])
-  res.json({ total, pending, accepted, rejected })
+  res.json({
+    total,
+    pending,
+    accepted,
+    rejected,
+    cancelled,
+    ordersByDay: byDay,
+  })
 })
 
 /** Orders customers placed with the signed-in vendor. */
@@ -151,7 +166,7 @@ ordersRouter.get("/:id", async (req, res) => {
     return
   }
   const [item, vendor] = await Promise.all([
-    menu.findOne({ _id: order.menuItemId }),
+    menu.findOne({ _id: order.itemId }),
     users.findOne({ _id: order.vendorId }),
   ])
   res.json({ ...toOrder(order), ...toPhoto(item), vendor: toPerson(vendor) })
@@ -188,10 +203,10 @@ ordersRouter.post("/", async (req, res) => {
   }
   const deliveryDate = body.deliveryDate as string
 
-  const { menuItemId } = body
+  const { itemId } = body
   const item =
-    typeof menuItemId === "string" && ObjectId.isValid(menuItemId)
-      ? await menu.findOne({ _id: new ObjectId(menuItemId), ...publishedMenu })
+    typeof itemId === "string" && ObjectId.isValid(itemId)
+      ? await menu.findOne({ _id: new ObjectId(itemId), ...publishedMenu })
       : null
   if (!item) {
     res.status(404).json({ message: "This item is no longer on the menu" })
@@ -212,7 +227,7 @@ ordersRouter.post("/", async (req, res) => {
 
   const duplicate = await orders.findOne({
     customerId: customer._id,
-    menuItemId: item._id,
+    itemId: item._id,
     deliveryDate,
     status: { $in: [...activeOrderStatuses] },
   })
@@ -226,8 +241,8 @@ ordersRouter.post("/", async (req, res) => {
     _id: new ObjectId(),
     customerId: customer._id,
     vendorId: vendor._id,
-    menuItemId: item._id,
-    itemName: item.name,
+    itemId: item._id,
+    itemName: item.itemName,
     price: item.price,
     deliveryDate,
     deliveryAddress,
@@ -249,7 +264,7 @@ ordersRouter.post("/", async (req, res) => {
 
   res.status(201).json({
     id: order._id,
-    message: `Your order for ${item.name} was sent to ${vendor.name}`,
+    message: `Your order for ${item.itemName} was sent to ${displayName(vendor)}`,
   })
 })
 

@@ -1,32 +1,25 @@
 import { Router } from "express"
 import { ObjectId, type Filter } from "mongodb"
 
-import { menu, publishedMenu, type MenuDoc } from "../../config/db.js"
+import { menu, menuStatuses, type MenuDoc } from "../../config/db.js"
 import { readMenuInput } from "../../lib/menu-input.js"
 import { activateItem, FREE_ACTIVE_ITEMS } from "../../lib/plans.js"
 import { contains, paginate, parseId, text } from "../../lib/query.js"
 
 export const vendorMenuRouter = Router()
 
-const statusFilters = new Map<unknown, Filter<MenuDoc>>([
-  ["pending", { status: "pending" }],
-  ["rejected", { status: "rejected" }],
-  ["active", publishedMenu],
-  ["inactive", { status: "approved", isActive: false }],
-])
-
 function toItem(item: MenuDoc) {
   return {
     id: item._id,
-    name: item.name,
+    name: item.itemName,
     description: item.description,
     price: item.price,
     category: item.category,
-    image: item.image || null,
+    image: item.images?.[0] ?? null,
+    images: item.images ?? [],
     location: item.location || null,
     ingredients: item.ingredients ?? [],
     status: item.status ?? null,
-    isActive: item.isActive ?? false,
     pausedByPlan: item.pausedByPlan ?? false,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
@@ -37,12 +30,11 @@ function toItem(item: MenuDoc) {
 // exactly like items that don't exist.
 
 vendorMenuRouter.get("/", async (req, res) => {
-  const filter: Filter<MenuDoc> = {
-    vendorId: req.user!._id,
-    ...statusFilters.get(req.query.status),
-  }
+  const filter: Filter<MenuDoc> = { vendorId: req.user!._id }
+  const status = menuStatuses.find((item) => item === req.query.status)
+  if (status) filter.status = status
   const search = text(req.query.search)
-  if (search) filter.name = contains(search)
+  if (search) filter.itemName = contains(search)
 
   const total = await menu.countDocuments(filter)
   const { page, pages, skip, limit } = paginate(req.query.page, total)
@@ -75,8 +67,8 @@ vendorMenuRouter.post("/", async (req, res) => {
     res.status(400).json({ message: input })
     return
   }
-  if (!input.image) {
-    res.status(400).json({ message: "Upload a photo of the item" })
+  if (!input.images) {
+    res.status(400).json({ message: "Add a photo of the item" })
     return
   }
 
@@ -86,19 +78,18 @@ vendorMenuRouter.post("/", async (req, res) => {
     ...input,
     vendorId: req.user!._id,
     status: "pending",
-    isActive: false,
     createdAt: now,
     updatedAt: now,
   }
   await menu.insertOne(item)
   res.status(201).json({
     id: item._id,
-    message: `${item.name} was sent to an admin for approval`,
+    message: `${item.itemName} was sent to an admin for approval`,
   })
 })
 
 /**
- * Change an item's details. Leave `image` out to keep the photo. An admin has
+ * Change an item's details. Leave `images` out to keep the photos. An admin has
  * to approve the new version, or anything could be put on the menu this way.
  */
 vendorMenuRouter.put("/:id", async (req, res) => {
@@ -117,7 +108,6 @@ vendorMenuRouter.put("/:id", async (req, res) => {
       $set: {
         ...input,
         status: "pending",
-        isActive: false,
         updatedAt: new Date(),
       },
       $unset: { pausedByPlan: "" },
@@ -127,7 +117,7 @@ vendorMenuRouter.put("/:id", async (req, res) => {
     res.status(404).json({ message: "Menu item not found" })
     return
   }
-  res.json({ message: `${input.name} was sent to an admin for approval` })
+  res.json({ message: `${input.itemName} was sent to an admin for approval` })
 })
 
 /** Switch an approved item on or off: `{ "isActive": true }`. */
@@ -146,16 +136,16 @@ vendorMenuRouter.patch("/:id", async (req, res) => {
     res.status(404).json({ message: "Menu item not found" })
     return
   }
-  if (item.status !== "approved") {
+  if (item.status !== "approved" && item.status !== "inactive") {
     res.status(409).json({ message: "An admin has to approve this item first" })
     return
   }
 
   if (!isActive) {
     await menu.updateOne(
-      { _id, status: "approved" },
+      { _id, status: { $in: ["approved", "inactive"] } },
       {
-        $set: { isActive: false, updatedAt: new Date() },
+        $set: { status: "inactive", updatedAt: new Date() },
         $unset: { pausedByPlan: "" },
       }
     )
@@ -166,7 +156,7 @@ vendorMenuRouter.patch("/:id", async (req, res) => {
     return
   }
   res.json({
-    message: `${item.name} is now ${isActive ? "on" : "off"} the menu`,
+    message: `${item.itemName} is now ${isActive ? "on" : "off"} the menu`,
   })
 })
 

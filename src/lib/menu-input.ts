@@ -6,11 +6,18 @@ const MAX_LOCATION = 60
 const MAX_PRICE = 1000
 const MAX_INGREDIENTS = 20
 const MAX_URL = 2000
+export const MAX_IMAGES = 5
 
 type MenuInput = Pick<
   MenuDoc,
-  "name" | "category" | "description" | "price" | "location" | "ingredients"
-> & { image?: string }
+  | "itemName"
+  | "category"
+  | "description"
+  | "price"
+  | "location"
+  | "ingredients"
+  | "images"
+>
 
 /** Plain text without extra spaces. Anything else becomes "". */
 function clean(value: unknown): string {
@@ -31,9 +38,9 @@ function isImageUrl(value: string): boolean {
 export function readMenuInput(body: unknown): string | MenuInput {
   const input = (body ?? {}) as Record<string, unknown>
 
-  const name = clean(input.name)
-  if (!name) return "Enter the item's name"
-  if (name.length > MAX_NAME)
+  const itemName = clean(input.itemName)
+  if (!itemName) return "Enter the item's name"
+  if (itemName.length > MAX_NAME)
     return `Keep the name under ${MAX_NAME} characters`
 
   const category = menuCategories.find((item) => item === input.category)
@@ -64,9 +71,23 @@ export function readMenuInput(body: unknown): string | MenuInput {
   )
     return `List up to ${MAX_INGREDIENTS} short ingredients`
 
-  const fields = { name, category, description, price, location, ingredients }
-  if (input.image === undefined) return fields
-  const image = typeof input.image === "string" ? input.image.trim() : ""
-  if (!isImageUrl(image)) return "Enter an image URL that starts with https://"
-  return { ...fields, image }
+  const fields = {
+    itemName,
+    category,
+    description,
+    price,
+    location,
+    ingredients,
+  }
+  if (input.images === undefined) return fields
+  if (!Array.isArray(input.images) || input.images.length === 0)
+    return "Add a photo of the item"
+  if (input.images.length > MAX_IMAGES)
+    return `Add up to ${MAX_IMAGES} photos`
+  const images = input.images.map((image) =>
+    typeof image === "string" ? image.trim() : ""
+  )
+  if (!images.every(isImageUrl))
+    return "Photo links must start with https://"
+  return { ...fields, images: [...new Set(images)] }
 }

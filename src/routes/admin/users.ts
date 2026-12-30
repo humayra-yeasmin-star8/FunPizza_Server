@@ -2,6 +2,7 @@ import { Router } from "express"
 import type { Filter } from "mongodb"
 
 import { menu, users, type Role, type UserDoc } from "../../config/db.js"
+import { isPremium } from "../../lib/plans.js"
 import { contains, paginate, parseId, text } from "../../lib/query.js"
 
 export const adminUsersRouter = Router()
@@ -16,6 +17,8 @@ function toUser(user: UserDoc) {
     emailVerified: user.emailVerified ?? false,
     role: user.role ?? null,
     isBlocked: user.isBlocked ?? false,
+    businessName: user.businessName ?? null,
+    plan: user.role === "vendor" ? (isPremium(user) ? "premium" : "free") : null,
     createdAt: user.createdAt,
   }
 }
@@ -24,7 +27,7 @@ adminUsersRouter.get("/", async (req, res) => {
   const filter: Filter<UserDoc> = {}
   const search = text(req.query.search)
   if (search) {
-    filter.$or = [{ name: contains(search) }, { email: contains(search) }]
+    filter.$or = [{ name: contains(search) }, { email: contains(search) }, { businessName: contains(search) }]
   }
   const role = roles.find((item) => item === req.query.role)
   if (role) filter.role = role

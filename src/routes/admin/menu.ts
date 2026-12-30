@@ -4,33 +4,30 @@ import type { Filter } from "mongodb"
 import {
   menu,
   menuCategories,
+  menuStatuses,
   users,
   type MenuDoc,
-  type MenuStatus,
 } from "../../config/db.js"
 import { activateItem, FREE_ACTIVE_ITEMS } from "../../lib/plans.js"
+import { displayName } from "../../lib/people.js"
 import { contains, paginate, parseId, text } from "../../lib/query.js"
 
 export const adminMenuRouter = Router()
-
-const statuses: MenuStatus[] = ["pending", "approved", "rejected"]
 
 adminMenuRouter.get("/", async (req, res) => {
   const filter: Filter<MenuDoc> = {}
   const search = text(req.query.search)
   if (search) {
-    filter.$or = [{ name: contains(search) }, { location: contains(search) }]
+    filter.$or = [
+      { itemName: contains(search) },
+      { location: contains(search) },
+    ]
   }
   const category = menuCategories.find((item) => item === req.query.category)
   if (category) filter.category = category
 
-  if (req.query.status === "inactive") {
-    filter.status = "approved"
-    filter.isActive = false
-  } else {
-    const status = statuses.find((item) => item === req.query.status)
-    if (status) filter.status = status
-  }
+  const status = menuStatuses.find((item) => item === req.query.status)
+  if (status) filter.status = status
 
   const total = await menu.countDocuments(filter)
   const { page, pages, skip, limit } = paginate(req.query.page, total)
@@ -44,20 +41,19 @@ adminMenuRouter.get("/", async (req, res) => {
   const vendorIds = items.flatMap((item) => item.vendorId ?? [])
   const vendors = await users.find({ _id: { $in: vendorIds } }).toArray()
   const vendorNames = new Map(
-    vendors.map((vendor) => [String(vendor._id), vendor.name])
+    vendors.map((vendor) => [String(vendor._id), displayName(vendor)])
   )
 
   res.json({
     items: items.map((item) => ({
       id: item._id,
-      name: item.name,
+      name: item.itemName,
       description: item.description,
       price: item.price,
       category: item.category,
-      image: item.image || null,
+      image: item.images?.[0] ?? null,
       location: item.location || null,
       status: item.status ?? null,
-      isActive: item.isActive ?? false,
       vendor: vendorNames.get(String(item.vendorId)) ?? null,
       createdAt: item.createdAt,
     })),
@@ -90,39 +86,43 @@ adminMenuRouter.patch("/:id", async (req, res) => {
   if (status === "rejected") {
     await menu.updateOne(
       { _id },
-      { $set: { status, isActive: false, updatedAt }, $unset }
+      { $set: { status, updatedAt }, $unset }
     )
-    res.json({ message: `${item.name} was rejected` })
+    res.json({ message: `${item.itemName} was rejected` })
     return
   }
 
   if (status === "approved") {
-    await menu.updateOne({ _id }, { $set: { status, updatedAt } })
     if (await activateItem(item)) {
-      res.json({ message: `${item.name} was approved` })
+      res.json({ message: `${item.itemName} was approved` })
       return
     }
     // The vendor can turn it on after making room, and Premium does it itself.
-    await menu.updateOne({ _id }, { $set: { pausedByPlan: true } })
+    await menu.updateOne({ _id }, {
+      $set: { status: "inactive", pausedByPlan: true, updatedAt },
+    })
     res.json({
-      message: `${item.name} was approved but stays off the menu. ${noRoom}.`,
+      message: `${item.itemName} was approved but stays off the menu. ${noRoom}.`,
     })
     return
   }
 
   if (typeof isActive === "boolean") {
-    if (item.status !== "approved") {
+    if (item.status !== "approved" && item.status !== "inactive") {
       res.status(409).json({ message: "Approve this item first" })
       return
     }
     if (!isActive) {
-      await menu.updateOne({ _id }, { $set: { isActive, updatedAt }, $unset })
+      await menu.updateOne(
+        { _id },
+        { $set: { status: "inactive", updatedAt }, $unset }
+      )
     } else if (!(await activateItem(item))) {
       res.status(409).json({ message: noRoom })
       return
     }
     res.json({
-      message: `${item.name} is now ${isActive ? "on" : "off"} the menu`,
+      message: `${item.itemName} is now ${isActive ? "on" : "off"} the menu`,
     })
     return
   }

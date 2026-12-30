@@ -13,21 +13,45 @@ export type UserDoc = {
   image?: string | null
   role?: Role
   isBlocked?: boolean
+  /** The restaurant's name, for vendors only. */
+  businessName?: string | null
+  /** A vendor's plan. Only Stripe's webhooks change it. */
+  subscriptionPlan?: "free" | "premium" | null
+  subscriptionExpiresAt?: Date | null
+  /** The rest is copied from Stripe and never sent to the browser. */
+  stripeCustomerId?: string
+  stripeSubscriptionId?: string
+  subscriptionStatus?: string
+  subscriptionCancels?: boolean
   createdAt: Date
 }
 
-export const menuCategories = ["pizzas", "drinks", "sides"] as const
+export const menuCategories = [
+  "classic",
+  "vegetarian",
+  "meat-lovers",
+  "specialty",
+  "sides",
+  "beverages",
+] as const
 export type MenuCategory = (typeof menuCategories)[number]
 
-export type MenuStatus = "pending" | "approved" | "rejected"
+export const menuStatuses = [
+  "pending",
+  "approved",
+  "rejected",
+  "inactive",
+] as const
+export type MenuStatus = (typeof menuStatuses)[number]
 
 export type MenuDoc = {
   _id: ObjectId
-  name: string
+  itemName: string
   description: string
   price: number
   category: MenuCategory
-  image?: string
+  /** Photo addresses. The first one is the main photo. */
+  images?: string[]
   location?: string
   ingredients?: string[]
   bestSeller?: boolean
@@ -35,10 +59,11 @@ export type MenuDoc = {
   veg?: boolean
   /** Who submitted it. Missing on PizzaHub's own items. */
   vendorId?: ObjectId
-  /** New items start as "pending" until an admin reviews them. */
+  /**
+   * New items are "pending" until an admin reviews them. "approved" items are
+   * on the menu, and "inactive" ones are approved but switched off.
+   */
   status?: MenuStatus
-  /** Approved items can be switched off without rejecting them. */
-  isActive?: boolean
   /** Off only because the vendor's plan has no room. Premium turns it on. */
   pausedByPlan?: boolean
   createdAt: Date
@@ -46,7 +71,7 @@ export type MenuDoc = {
 }
 
 /** Only these items may be shown to the public. */
-export const publishedMenu = { status: "approved", isActive: true } as const
+export const publishedMenu = { status: "approved" } as const
 
 export type TransactionStatus = "pending" | "paid" | "failed"
 
@@ -56,22 +81,15 @@ export type TransactionDoc = {
   vendorId: ObjectId
   plan: string
   amount: number
+  /** Such as "usd". */
+  currency: string
+  /** Null for renewals, which don't go through Stripe Checkout. */
+  stripeSessionId: string | null
+  stripeSubscriptionId: string | null
+  /** Stops one payment from being saved twice. */
+  stripeInvoiceId: string
   status: TransactionStatus
   createdAt: Date
-  stripeInvoiceId?: string
-}
-
-/** A vendor's Premium subscription, copied from Stripe. */
-export type SubscriptionDoc = {
-  /** The vendor's user ID, so each vendor has one record at most. */
-  _id: ObjectId
-  stripeCustomerId: string
-  /** The rest is missing until they first subscribe. */
-  stripeSubscriptionId?: string
-  status?: string
-  currentPeriodEnd?: Date
-  cancelsAtPeriodEnd?: boolean
-  updatedAt: Date
 }
 
 export const orderStatuses = [
@@ -89,7 +107,7 @@ export type OrderDoc = {
   _id: ObjectId
   customerId: ObjectId
   vendorId: ObjectId
-  menuItemId: ObjectId
+  itemId: ObjectId
   /** Name and price when ordered, in case the menu item changes later. */
   itemName: string
   price: number
@@ -109,14 +127,13 @@ const db = client.db(env.dbName)
 export const users = db.collection<UserDoc>("users")
 export const menu = db.collection<MenuDoc>("menuItems")
 export const transactions = db.collection<TransactionDoc>("transactions")
-export const subscriptions = db.collection<SubscriptionDoc>("subscriptions")
 export const orders = db.collection<OrderDoc>("orders")
 
 /** Has the database itself refuse duplicates. */
 export async function createIndexes() {
   await Promise.all([
     orders.createIndex(
-      { customerId: 1, menuItemId: 1, deliveryDate: 1 },
+      { customerId: 1, itemId: 1, deliveryDate: 1 },
       {
         name: "one_active_order",
         unique: true,
@@ -131,9 +148,13 @@ export async function createIndexes() {
         partialFilterExpression: { stripeInvoiceId: { $exists: true } },
       }
     ),
-    subscriptions.createIndex(
+    users.createIndex(
       { stripeCustomerId: 1 },
-      { name: "one_per_customer", unique: true }
+      {
+        name: "one_per_customer",
+        unique: true,
+        partialFilterExpression: { stripeCustomerId: { $exists: true } },
+      }
     ),
   ])
 }
