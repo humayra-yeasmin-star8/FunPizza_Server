@@ -11,6 +11,12 @@ export function text(value: unknown): string {
   return typeof value === "string" ? value.trim().slice(0, 100) : ""
 }
 
+/** A price from the URL, or undefined if it isn't a usable number. */
+export function price(value: unknown): number | undefined {
+  const number = text(value) ? Number(text(value)) : NaN
+  return Number.isFinite(number) && number >= 0 ? number : undefined
+}
+
 /** Matches text anywhere, ignoring case, with special characters escaped. */
 export function contains(search: string): RegExp {
   return new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
