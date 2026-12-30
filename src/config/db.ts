@@ -39,7 +39,7 @@ export type MenuDoc = {
   status?: MenuStatus
   /** Approved items can be switched off without rejecting them. */
   isActive?: boolean
-  /** Switched off because the vendor's Premium ended. */
+  /** Off only because the vendor's plan has no room. Premium turns it on. */
   pausedByPlan?: boolean
   createdAt: Date
   updatedAt: Date
@@ -107,7 +107,7 @@ const client = new MongoClient(env.mongodbUri)
 const db = client.db(env.dbName)
 
 export const users = db.collection<UserDoc>("user")
-export const menu = db.collection<MenuDoc>("menu")
+export const menu = db.collection<MenuDoc>("menuItems")
 export const transactions = db.collection<TransactionDoc>("transactions")
 export const subscriptions = db.collection<SubscriptionDoc>("subscriptions")
 export const orders = db.collection<OrderDoc>("orders")

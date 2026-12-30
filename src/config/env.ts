@@ -17,4 +17,6 @@ export const env = {
   stripeSecretKey: required("STRIPE_SECRET_KEY"),
   stripePriceId: required("STRIPE_PRICE_ID"),
   stripeWebhookSecret: required("STRIPE_WEBHOOK_SECRET"),
+  // Only photo uploads need this, so the rest works without it.
+  imgbbApiKey: process.env.IMGBB_API_KEY ?? "",
 }

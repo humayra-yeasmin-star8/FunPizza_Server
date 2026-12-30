@@ -8,6 +8,7 @@ import {
   users,
   type MenuDoc,
 } from "../config/db.js"
+import { premiumVendorIds } from "../lib/plans.js"
 import { parseId, text } from "../lib/query.js"
 
 export const menuRouter = Router()
@@ -19,7 +20,7 @@ const sorts = new Map<unknown, Sort>([
 ])
 const defaultSort: Sort = { bestSeller: -1, name: 1, _id: 1 }
 
-function publicItem(item: MenuDoc) {
+function publicItem(item: MenuDoc, premiumVendors: Set<string>) {
   return {
     id: item._id,
     name: item.name,
@@ -31,10 +32,15 @@ function publicItem(item: MenuDoc) {
     bestSeller: item.bestSeller ?? false,
     spicy: item.spicy ?? false,
     veg: item.veg ?? false,
+    /** Sold by a Premium vendor. */
+    featured: premiumVendors.has(String(item.vendorId)),
   }
 }
 
-/** The public menu. Unknown filter values are ignored. */
+/**
+ * The public menu. Unknown filter values are ignored. Premium vendors' items
+ * come first, unless the customer sorts by price.
+ */
 menuRouter.get("/", async (req, res) => {
   const { category, sort } = req.query
 
@@ -48,16 +54,22 @@ menuRouter.get("/", async (req, res) => {
   const location = text(req.query.location)
   if (location) filter.location = location
 
-  const [items, locations] = await Promise.all([
+  const [docs, locations, premiumVendors] = await Promise.all([
     menu
       .find(filter)
       .sort(sorts.get(sort) ?? defaultSort)
       .toArray(),
     menu.distinct("location", publishedMenu),
+    premiumVendorIds(),
   ])
 
+  const items = docs.map((item) => publicItem(item, premiumVendors))
+  if (!sorts.has(sort)) {
+    items.sort((a, b) => Number(b.featured) - Number(a.featured))
+  }
+
   res.json({
-    items: items.map(publicItem),
+    items,
     locations: locations.filter(Boolean).sort(),
   })
 })
@@ -72,12 +84,15 @@ menuRouter.get("/:id", async (req, res) => {
     res.status(404).json({ message: "Menu item not found" })
     return
   }
-  const vendor = item.vendorId
-    ? await users.findOne({ _id: item.vendorId, role: "vendor" })
-    : null
+  const [vendor, premiumVendors] = await Promise.all([
+    item.vendorId
+      ? users.findOne({ _id: item.vendorId, role: "vendor" })
+      : null,
+    premiumVendorIds(),
+  ])
 
   res.json({
-    ...publicItem(item),
+    ...publicItem(item, premiumVendors),
     ingredients: item.ingredients ?? [],
     vendor:
       vendor && !vendor.isBlocked

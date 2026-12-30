@@ -4,6 +4,7 @@ import {
   menu,
   publishedMenu,
   subscriptions,
+  type MenuDoc,
   type SubscriptionDoc,
 } from "../config/db.js"
 
@@ -11,8 +12,10 @@ import {
 export const FREE_ACTIVE_ITEMS = 3
 
 /** Stripe's statuses for a subscription that's paid for. */
+const paidStatuses = ["active", "trialing"]
+
 export function isPaidStatus(status: string | undefined) {
-  return status === "active" || status === "trialing"
+  return status !== undefined && paidStatuses.includes(status)
 }
 
 /** Premium needs a paid subscription whose paid period hasn't run out. */
@@ -24,17 +27,58 @@ export function isPremium(subscription: SubscriptionDoc | null): boolean {
   )
 }
 
+/** Every vendor with Premium right now. The same rule as `isPremium`. */
+export async function premiumVendorIds(): Promise<Set<string>> {
+  const premium = await subscriptions
+    .find({
+      status: { $in: paidStatuses },
+      currentPeriodEnd: { $gt: new Date() },
+    })
+    .toArray()
+  return new Set(premium.map((subscription) => String(subscription._id)))
+}
+
 export function countActiveItems(vendorId: ObjectId) {
   return menu.countDocuments({ vendorId, ...publishedMenu })
 }
 
-/** Whether a vendor's plan has room for one more active item. */
-export async function canActivateItem(vendorId: ObjectId): Promise<boolean> {
-  const subscription = await subscriptions.findOne({ _id: vendorId })
-  return (
-    isPremium(subscription) ||
-    (await countActiveItems(vendorId)) < FREE_ACTIVE_ITEMS
+/** Whether a vendor's plan allows this many active items. */
+async function planAllows(vendorId: ObjectId, activeItems: number) {
+  if (activeItems <= FREE_ACTIVE_ITEMS) return true
+  return isPremium(await subscriptions.findOne({ _id: vendorId }))
+}
+
+/**
+ * Puts an approved item on the menu. Returns false and leaves it off if the
+ * vendor's plan has no room for it.
+ */
+export async function activateItem(item: MenuDoc): Promise<boolean> {
+  const { _id, vendorId } = item
+  if (item.isActive) return true
+  if (
+    vendorId &&
+    !(await planAllows(vendorId, (await countActiveItems(vendorId)) + 1))
+  ) {
+    return false
+  }
+
+  await menu.updateOne(
+    { _id, status: "approved" },
+    {
+      $set: { isActive: true, updatedAt: new Date() },
+      $unset: { pausedByPlan: "" },
+    }
   )
+
+  // Two items turned on at the same moment could both pass the first check.
+  if (
+    vendorId &&
+    !(await planAllows(vendorId, await countActiveItems(vendorId)))
+  ) {
+    await menu.updateOne({ _id }, { $set: { isActive: false } })
+    return false
+  }
+  return true
 }
 
 /** Premium ended: keep the oldest items active and pause the rest. */

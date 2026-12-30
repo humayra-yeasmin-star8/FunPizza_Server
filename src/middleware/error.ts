@@ -14,7 +14,9 @@ export function errorHandler(
   // Errors from Express itself (such as invalid JSON) carry a 4xx status.
   const status = (error as { status?: number } | null)?.status
   if (status && status >= 400 && status < 500) {
-    res.status(status).json({ message: "Invalid request" })
+    res.status(status).json({
+      message: status === 413 ? "That file is too large" : "Invalid request",
+    })
     return
   }
 

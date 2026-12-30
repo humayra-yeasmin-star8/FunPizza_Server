@@ -19,6 +19,7 @@ Express + MongoDB API for PizzaHub, a pizza ordering and delivery platform.
 | `STRIPE_SECRET_KEY` | Stripe secret key (`sk_test_...` locally) |
 | `STRIPE_PRICE_ID` | The monthly Premium price (`price_...`) |
 | `STRIPE_WEBHOOK_SECRET` | Checks that webhooks come from Stripe (`whsec_...`) |
+| `IMGBB_API_KEY` | Uploads vendors' menu photos ([get one](https://api.imgbb.com)) |
 
 ## How requests are protected
 
@@ -44,7 +45,8 @@ wrong role returns 403.
 | `location` | A location name, such as `Gulshan`          |
 | `sort`     | `price-asc`, `price-desc`                   |
 
-Only approved and active items are returned.
+Only approved and active items are returned. Premium vendors' items are marked
+`featured` and come first, unless the list is sorted by price.
 
 ### Order routes
 
@@ -62,6 +64,21 @@ You can't order your own item, or the same item twice for one date while the
 first order is pending or accepted. The server creates a unique index on
 `orders` when it starts, which enforces that second rule.
 
+### Vendor routes
+
+These need a vendor's token, and only ever touch that vendor's own things.
+
+| Route                         | Purpose                                                        |
+| ----------------------------- | -------------------------------------------------------------- |
+| `GET /api/vendor/overview`    | Dashboard totals and plan                                      |
+| `POST /api/vendor/photos`     | Upload a JPG, PNG or WebP (the body, up to 5 MB) to ImgBB      |
+| `GET /api/vendor/menu`        | Your items (`page`, `search`, `status`)                        |
+| `GET /api/vendor/menu/:id`    | One of your items                                              |
+| `POST /api/vendor/menu`       | Add an item. It's pending until an admin approves it           |
+| `PUT /api/vendor/menu/:id`    | Change an item's details, which sends it back for approval     |
+| `PATCH /api/vendor/menu/:id`  | Switch an approved item on or off (`isActive`)                 |
+| `DELETE /api/vendor/menu/:id` | Delete an item                                                 |
+
 ### Premium subscription routes
 
 For vendors only. The vendor always comes from the token.
@@ -73,7 +90,8 @@ For vendors only. The vendor always comes from the token.
 | `PATCH /api/subscription`         | Stop renewing (`cancel: true`) or keep it (`cancel: false`) |
 
 Vendors can have 3 active menu items, or any number with Premium. If Premium
-ends, the oldest 3 stay active and the rest are paused until it's back.
+ends, the oldest 3 stay active and the rest are paused until it's back. Items
+approved while a vendor has no room are paused the same way.
 
 `POST /api/stripe/webhook` is for Stripe only. It checks Stripe's signature, and
 is the only thing that turns Premium on or saves a transaction. To receive

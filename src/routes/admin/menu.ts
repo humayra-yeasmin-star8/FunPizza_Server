@@ -8,7 +8,7 @@ import {
   type MenuDoc,
   type MenuStatus,
 } from "../../config/db.js"
-import { canActivateItem, FREE_ACTIVE_ITEMS } from "../../lib/plans.js"
+import { activateItem, FREE_ACTIVE_ITEMS } from "../../lib/plans.js"
 import { contains, paginate, parseId, text } from "../../lib/query.js"
 
 export const adminMenuRouter = Router()
@@ -82,28 +82,31 @@ adminMenuRouter.patch("/:id", async (req, res) => {
     return
   }
 
-  const turnsOn = status === "approved" || isActive === true
-  if (
-    turnsOn &&
-    !item.isActive &&
-    item.vendorId &&
-    !(await canActivateItem(item.vendorId))
-  ) {
-    res.status(409).json({
-      message: `This vendor already has ${FREE_ACTIVE_ITEMS} active items and needs Premium for more`,
-    })
+  const noRoom = `This vendor already has ${FREE_ACTIVE_ITEMS} active items and needs Premium for more`
+  const updatedAt = new Date()
+  // An admin's choice replaces a pause from the vendor's plan.
+  const $unset = { pausedByPlan: "" } as const
+
+  if (status === "rejected") {
+    await menu.updateOne(
+      { _id },
+      { $set: { status, isActive: false, updatedAt }, $unset }
+    )
+    res.json({ message: `${item.name} was rejected` })
     return
   }
 
-  const updatedAt = new Date()
-  // An admin's choice replaces a pause from the vendor's plan ending.
-  const $unset = { pausedByPlan: "" } as const
-  if (status === "approved" || status === "rejected") {
-    await menu.updateOne(
-      { _id },
-      { $set: { status, isActive: status === "approved", updatedAt }, $unset }
-    )
-    res.json({ message: `${item.name} was ${status}` })
+  if (status === "approved") {
+    await menu.updateOne({ _id }, { $set: { status, updatedAt } })
+    if (await activateItem(item)) {
+      res.json({ message: `${item.name} was approved` })
+      return
+    }
+    // The vendor can turn it on after making room, and Premium does it itself.
+    await menu.updateOne({ _id }, { $set: { pausedByPlan: true } })
+    res.json({
+      message: `${item.name} was approved but stays off the menu. ${noRoom}.`,
+    })
     return
   }
 
@@ -112,7 +115,12 @@ adminMenuRouter.patch("/:id", async (req, res) => {
       res.status(409).json({ message: "Approve this item first" })
       return
     }
-    await menu.updateOne({ _id }, { $set: { isActive, updatedAt }, $unset })
+    if (!isActive) {
+      await menu.updateOne({ _id }, { $set: { isActive, updatedAt }, $unset })
+    } else if (!(await activateItem(item))) {
+      res.status(409).json({ message: noRoom })
+      return
+    }
     res.json({
       message: `${item.name} is now ${isActive ? "on" : "off"} the menu`,
     })

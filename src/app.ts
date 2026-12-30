@@ -9,6 +9,7 @@ import { menuRouter } from "./routes/menu.js"
 import { ordersRouter } from "./routes/orders.js"
 import { stripeWebhookRouter } from "./routes/stripe-webhook.js"
 import { subscriptionRouter } from "./routes/subscription.js"
+import { vendorRouter } from "./routes/vendor/index.js"
 
 export const app = express()
 
@@ -25,6 +26,7 @@ app.use("/api/me", meRouter)
 app.use("/api/menu", menuRouter)
 app.use("/api/orders", ordersRouter)
 app.use("/api/subscription", subscriptionRouter)
+app.use("/api/vendor", vendorRouter)
 app.use("/api/admin", adminRouter)
 
 app.use(notFound)
