@@ -4,6 +4,7 @@ import express from "express"
 import { env } from "./config/env.js"
 import { errorHandler, notFound } from "./middleware/error.js"
 import { meRouter } from "./routes/me.js"
+import { menuRouter } from "./routes/menu.js"
 
 export const app = express()
 
@@ -15,6 +16,7 @@ app.get("/", (_req, res) => {
 })
 
 app.use("/api/me", meRouter)
+app.use("/api/menu", menuRouter)
 
 app.use(notFound)
 app.use(errorHandler)

@@ -30,3 +30,12 @@ wrong role returns 403.
 | ------------- | --------- | ----------------- |
 | `GET /`       | Public    | Health message    |
 | `GET /api/me` | Signed in | The current user  |
+| `GET /api/menu` | Public  | Menu items and the locations they're sold in |
+
+`GET /api/menu` takes these optional filters:
+
+| Query      | Values                                      |
+| ---------- | ------------------------------------------- |
+| `category` | `pizzas`, `drinks`, `sides`, `best-sellers` |
+| `location` | A location name, such as `Gulshan`          |
+| `sort`     | `price-asc`, `price-desc`                   |

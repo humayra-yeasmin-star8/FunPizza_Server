@@ -14,8 +14,25 @@ export type UserDoc = {
   isBlocked?: boolean
 }
 
+export type MenuCategory = "pizzas" | "drinks" | "sides"
+
+export type MenuDoc = {
+  _id: ObjectId
+  name: string
+  description: string
+  price: number
+  category: MenuCategory
+  image?: string
+  location?: string
+  ingredients?: string[]
+  bestSeller?: boolean
+  spicy?: boolean
+  veg?: boolean
+}
+
 // The driver connects on the first query and then reuses the connection.
 const client = new MongoClient(env.mongodbUri)
 const db = client.db(env.dbName)
 
 export const users = db.collection<UserDoc>("user")
+export const menu = db.collection<MenuDoc>("menu")
