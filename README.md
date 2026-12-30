@@ -2,6 +2,13 @@
 
 Express + MongoDB API for PizzaHub, a pizza ordering and delivery platform.
 
+- **Live API:** _add your link after deploying_
+- **Server repository:** https://github.com/humayra-yeasmin-star8/FunPizza_Server
+- **Client repository:** https://github.com/humayra-yeasmin-star8/FunPizza_Client
+
+Built with `express`, `mongodb`, `jose` (checks JWTs), `stripe`, `cors` and
+`dotenv`, in TypeScript.
+
 ## Run locally
 
 1. `npm install`
@@ -19,6 +26,7 @@ Express + MongoDB API for PizzaHub, a pizza ordering and delivery platform.
 | `STRIPE_SECRET_KEY` | Stripe secret key (`sk_test_...` locally) |
 | `STRIPE_PRICE_ID` | The monthly Premium price (`price_...`) |
 | `STRIPE_WEBHOOK_SECRET` | Checks that webhooks come from Stripe (`whsec_...`) |
+| `IMGBB_API_KEY` | Optional. Uploads menu photos to ImgBB |
 
 ## How requests are protected
 
@@ -38,13 +46,16 @@ wrong role returns 403.
 
 `GET /api/menu` takes these optional filters:
 
-| Query      | Values                                      |
-| ---------- | ------------------------------------------- |
-| `category` | `pizzas`, `drinks`, `sides`, `best-sellers` |
-| `location` | A location name, such as `Gulshan`          |
-| `sort`     | `price-asc`, `price-desc`                   |
+| Query                  | Values                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------- |
+| `search`               | Words from the name, description or ingredients                                             |
+| `category`             | `classic`, `vegetarian`, `meat-lovers`, `specialty`, `sides`, `beverages`, `best-sellers` |
+| `location`             | A location name, such as `Gulshan`                                                          |
+| `minPrice`, `maxPrice` | Prices in dollars                                                                           |
+| `sort`                 | `price-asc`, `price-desc`                                                                   |
 
-Only approved and active items are returned. Premium vendors' items are marked
+They can be combined. Invalid values are ignored. Only approved items are
+returned. Premium vendors' items are marked
 `featured` and come first, unless the list is sorted by price.
 
 ### Order routes
@@ -55,10 +66,10 @@ These need a signed-in user. Lists take `page` and `status` (`pending`,
 | Route                      | Purpose                                                                                      |
 | -------------------------- | -------------------------------------------------------------------------------------------- |
 | `GET /api/orders`          | Orders you placed                                                                            |
-| `GET /api/orders/overview` | How many orders you placed: total, pending, accepted and rejected                             |
+| `GET /api/orders/overview` | How many orders you placed: total, pending, accepted, rejected and cancelled, and per day                          |
 | `GET /api/orders/:id`      | One order you placed                                                                         |
 | `GET /api/orders/received` | Orders customers placed with you (vendors only)                                              |
-| `POST /api/orders`         | Place an order (`menuItemId`, `deliveryDate`, `deliveryAddress`, optional `message`)         |
+| `POST /api/orders`         | Place an order (`itemId`, `deliveryDate`, `deliveryAddress`, optional `message`)         |
 | `PATCH /api/orders/:id`    | Answer a pending order (`status`): vendors accept or reject it, customers cancel it          |
 
 You can't order your own item, or the same item twice for one date while the
@@ -71,9 +82,10 @@ These need a vendor's token, and only ever touch that vendor's own things.
 
 | Route                         | Purpose                                                        |
 | ----------------------------- | -------------------------------------------------------------- |
-| `GET /api/vendor/overview`    | Dashboard totals and plan                                      |
+| `GET /api/vendor/overview`    | Dashboard totals, plan and chart data                          |
 | `GET /api/vendor/menu`        | Your items (`page`, `search`, `status`)                        |
 | `GET /api/vendor/menu/:id`    | One of your items                                              |
+| `POST /api/vendor/photos`     | Upload one photo (JPG, PNG or WebP, up to 4 MB); returns its `url` |
 | `POST /api/vendor/menu`       | Add an item. It's pending until an admin approves it           |
 | `PUT /api/vendor/menu/:id`    | Change an item's details, which sends it back for approval     |
 | `PATCH /api/vendor/menu/:id`  | Switch an approved item on or off (`isActive`)                 |
@@ -107,7 +119,7 @@ These need an admin's token. Lists take `page`, plus the filters shown.
 
 | Route                              | Purpose                                                  |
 | ---------------------------------- | -------------------------------------------------------- |
-| `GET /api/admin/overview`          | Dashboard totals                                         |
+| `GET /api/admin/overview`          | Dashboard totals and chart data                          |
 | `GET /api/admin/users`             | List users (`search`, `role`)                            |
 | `GET /api/admin/users/:id`         | One user's details                                       |
 | `PATCH /api/admin/users/:id`       | Block or unblock (`isBlocked`)                           |
