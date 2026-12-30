@@ -58,6 +58,34 @@ export type TransactionDoc = {
   createdAt: Date
 }
 
+export const orderStatuses = [
+  "pending",
+  "accepted",
+  "rejected",
+  "cancelled",
+] as const
+export type OrderStatus = (typeof orderStatuses)[number]
+
+/** Orders still going ahead. Only one per customer, item and date. */
+export const activeOrderStatuses = ["pending", "accepted"] as const
+
+export type OrderDoc = {
+  _id: ObjectId
+  customerId: ObjectId
+  vendorId: ObjectId
+  menuItemId: ObjectId
+  /** Name and price when ordered, in case the menu item changes later. */
+  itemName: string
+  price: number
+  /** The day only, as YYYY-MM-DD. */
+  deliveryDate: string
+  deliveryAddress: string
+  message: string
+  status: OrderStatus
+  createdAt: Date
+  updatedAt: Date
+}
+
 // The driver connects on the first query and then reuses the connection.
 const client = new MongoClient(env.mongodbUri)
 const db = client.db(env.dbName)
@@ -65,3 +93,16 @@ const db = client.db(env.dbName)
 export const users = db.collection<UserDoc>("user")
 export const menu = db.collection<MenuDoc>("menu")
 export const transactions = db.collection<TransactionDoc>("transactions")
+export const orders = db.collection<OrderDoc>("orders")
+
+/** Has the database itself refuse duplicate active orders. */
+export async function createIndexes() {
+  await orders.createIndex(
+    { customerId: 1, menuItemId: 1, deliveryDate: 1 },
+    {
+      name: "one_active_order",
+      unique: true,
+      partialFilterExpression: { status: { $in: [...activeOrderStatuses] } },
+    }
+  )
+}

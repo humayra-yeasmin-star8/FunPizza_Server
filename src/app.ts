@@ -6,6 +6,7 @@ import { errorHandler, notFound } from "./middleware/error.js"
 import { adminRouter } from "./routes/admin/index.js"
 import { meRouter } from "./routes/me.js"
 import { menuRouter } from "./routes/menu.js"
+import { ordersRouter } from "./routes/orders.js"
 
 export const app = express()
 
@@ -18,6 +19,7 @@ app.get("/", (_req, res) => {
 
 app.use("/api/me", meRouter)
 app.use("/api/menu", menuRouter)
+app.use("/api/orders", ordersRouter)
 app.use("/api/admin", adminRouter)
 
 app.use(notFound)

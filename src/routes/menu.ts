@@ -5,9 +5,10 @@ import {
   menu,
   menuCategories,
   publishedMenu,
+  users,
   type MenuDoc,
 } from "../config/db.js"
-import { text } from "../lib/query.js"
+import { parseId, text } from "../lib/query.js"
 
 export const menuRouter = Router()
 
@@ -17,6 +18,21 @@ const sorts = new Map<unknown, Sort>([
   ["price-desc", { price: -1, _id: 1 }],
 ])
 const defaultSort: Sort = { bestSeller: -1, name: 1, _id: 1 }
+
+function publicItem(item: MenuDoc) {
+  return {
+    id: item._id,
+    name: item.name,
+    description: item.description,
+    price: item.price,
+    category: item.category,
+    image: item.image || null,
+    location: item.location || null,
+    bestSeller: item.bestSeller ?? false,
+    spicy: item.spicy ?? false,
+    veg: item.veg ?? false,
+  }
+}
 
 /** The public menu. Unknown filter values are ignored. */
 menuRouter.get("/", async (req, res) => {
@@ -41,18 +57,31 @@ menuRouter.get("/", async (req, res) => {
   ])
 
   res.json({
-    items: items.map((item) => ({
-      id: item._id,
-      name: item.name,
-      description: item.description,
-      price: item.price,
-      category: item.category,
-      image: item.image || null,
-      location: item.location || null,
-      bestSeller: item.bestSeller ?? false,
-      spicy: item.spicy ?? false,
-      veg: item.veg ?? false,
-    })),
+    items: items.map(publicItem),
     locations: locations.filter(Boolean).sort(),
+  })
+})
+
+/** One item. `vendor` is null if nobody can take orders for it. */
+menuRouter.get("/:id", async (req, res) => {
+  const _id = parseId(req.params.id, res)
+  if (!_id) return
+
+  const item = await menu.findOne({ _id, ...publishedMenu })
+  if (!item) {
+    res.status(404).json({ message: "Menu item not found" })
+    return
+  }
+  const vendor = item.vendorId
+    ? await users.findOne({ _id: item.vendorId, role: "vendor" })
+    : null
+
+  res.json({
+    ...publicItem(item),
+    ingredients: item.ingredients ?? [],
+    vendor:
+      vendor && !vendor.isBlocked
+        ? { id: vendor._id, name: vendor.name }
+        : null,
   })
 })

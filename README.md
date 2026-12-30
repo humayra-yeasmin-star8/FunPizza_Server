@@ -31,6 +31,7 @@ wrong role returns 403.
 | `GET /`       | Public    | Health message    |
 | `GET /api/me` | Signed in | The current user  |
 | `GET /api/menu` | Public  | Menu items and the locations they're sold in |
+| `GET /api/menu/:id` | Public | One menu item, with its ingredients and vendor |
 
 `GET /api/menu` takes these optional filters:
 
@@ -41,6 +42,22 @@ wrong role returns 403.
 | `sort`     | `price-asc`, `price-desc`                   |
 
 Only approved and active items are returned.
+
+### Order routes
+
+These need a signed-in user. Lists take `page` and `status` (`pending`,
+`accepted`, `rejected` or `cancelled`).
+
+| Route                      | Purpose                                                                                      |
+| -------------------------- | -------------------------------------------------------------------------------------------- |
+| `GET /api/orders`          | Orders you placed                                                                            |
+| `GET /api/orders/received` | Orders customers placed with you (vendors only)                                              |
+| `POST /api/orders`         | Place an order (`menuItemId`, `deliveryDate`, `deliveryAddress`, optional `message`)         |
+| `PATCH /api/orders/:id`    | Answer a pending order (`status`): vendors accept or reject it, customers cancel it          |
+
+You can't order your own item, or the same item twice for one date while the
+first order is pending or accepted. The server creates a unique index on
+`orders` when it starts, which enforces that second rule.
 
 ### Admin routes
 

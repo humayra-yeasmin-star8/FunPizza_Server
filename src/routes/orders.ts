@@ -1,0 +1,240 @@
+import { Router } from "express"
+import { MongoServerError, ObjectId, type Filter } from "mongodb"
+
+import {
+  activeOrderStatuses,
+  menu,
+  orders,
+  orderStatuses,
+  publishedMenu,
+  users,
+  type OrderDoc,
+  type UserDoc,
+} from "../config/db.js"
+import { deliveryDateError } from "../lib/delivery-date.js"
+import { paginate, parseId } from "../lib/query.js"
+import { requireRole, verifyToken } from "../middleware/auth.js"
+
+export const ordersRouter = Router()
+
+ordersRouter.use(verifyToken)
+
+const MAX_ADDRESS = 300
+const MAX_MESSAGE = 500
+
+const duplicateMessage =
+  "You already have an active order for this item on that date"
+
+/** One page of orders, newest first, with the other person's details. */
+async function listOrders(
+  query: Record<string, unknown>,
+  owner: Filter<OrderDoc>,
+  otherPerson: "vendorId" | "customerId"
+) {
+  const filter: Filter<OrderDoc> = { ...owner }
+  const status = orderStatuses.find((item) => item === query.status)
+  if (status) filter.status = status
+
+  const total = await orders.countDocuments(filter)
+  const { page, pages, skip, limit } = paginate(query.page, total)
+  const items = await orders
+    .find(filter)
+    .sort({ createdAt: -1, _id: 1 })
+    .skip(skip)
+    .limit(limit)
+    .toArray()
+
+  const people = await users
+    .find({ _id: { $in: items.map((item) => item[otherPerson]) } })
+    .toArray()
+  const peopleById = new Map<string, UserDoc>(
+    people.map((person) => [String(person._id), person])
+  )
+
+  return {
+    items: items.map((item) => ({
+      order: {
+        id: item._id,
+        menuItemId: item.menuItemId,
+        itemName: item.itemName,
+        price: item.price,
+        deliveryDate: item.deliveryDate,
+        deliveryAddress: item.deliveryAddress,
+        message: item.message,
+        status: item.status,
+        createdAt: item.createdAt,
+      },
+      person: peopleById.get(String(item[otherPerson])),
+    })),
+    total,
+    page,
+    pages,
+  }
+}
+
+/** Orders the signed-in user placed. */
+ordersRouter.get("/", async (req, res) => {
+  const { items, ...rest } = await listOrders(
+    req.query,
+    { customerId: req.user!._id },
+    "vendorId"
+  )
+  res.json({
+    items: items.map(({ order, person }) => ({
+      ...order,
+      vendor: person?.name ?? null,
+    })),
+    ...rest,
+  })
+})
+
+/** Orders customers placed with the signed-in vendor. */
+ordersRouter.get("/received", requireRole("vendor"), async (req, res) => {
+  const { items, ...rest } = await listOrders(
+    req.query,
+    { vendorId: req.user!._id },
+    "customerId"
+  )
+  res.json({
+    items: items.map(({ order, person }) => ({
+      ...order,
+      customer: person ? { name: person.name, email: person.email } : null,
+    })),
+    ...rest,
+  })
+})
+
+/**
+ * Place an order. The customer comes from the token, and the vendor, name and
+ * price from the menu item, so none of them can be faked in the request.
+ */
+ordersRouter.post("/", async (req, res) => {
+  const customer = req.user!
+  if (customer.role === "admin") {
+    res.status(403).json({ message: "Admin accounts can't place orders" })
+    return
+  }
+
+  const body = (req.body ?? {}) as Record<string, unknown>
+  const deliveryAddress =
+    typeof body.deliveryAddress === "string" ? body.deliveryAddress.trim() : ""
+  const message = typeof body.message === "string" ? body.message.trim() : ""
+
+  const problem =
+    deliveryDateError(body.deliveryDate) ??
+    (!deliveryAddress
+      ? "Enter a delivery address"
+      : deliveryAddress.length > MAX_ADDRESS
+        ? `Keep the delivery address under ${MAX_ADDRESS} characters`
+        : message.length > MAX_MESSAGE
+          ? `Keep your message under ${MAX_MESSAGE} characters`
+          : null)
+  if (problem) {
+    res.status(400).json({ message: problem })
+    return
+  }
+  const deliveryDate = body.deliveryDate as string
+
+  const { menuItemId } = body
+  const item =
+    typeof menuItemId === "string" && ObjectId.isValid(menuItemId)
+      ? await menu.findOne({ _id: new ObjectId(menuItemId), ...publishedMenu })
+      : null
+  if (!item) {
+    res.status(404).json({ message: "This item is no longer on the menu" })
+    return
+  }
+  if (item.vendorId?.equals(customer._id)) {
+    res.status(403).json({ message: "You can't order your own item" })
+    return
+  }
+
+  const vendor = item.vendorId
+    ? await users.findOne({ _id: item.vendorId, role: "vendor" })
+    : null
+  if (!vendor || vendor.isBlocked) {
+    res.status(409).json({ message: "This item can't be ordered right now" })
+    return
+  }
+
+  const duplicate = await orders.findOne({
+    customerId: customer._id,
+    menuItemId: item._id,
+    deliveryDate,
+    status: { $in: [...activeOrderStatuses] },
+  })
+  if (duplicate) {
+    res.status(409).json({ message: duplicateMessage })
+    return
+  }
+
+  const now = new Date()
+  const order: OrderDoc = {
+    _id: new ObjectId(),
+    customerId: customer._id,
+    vendorId: vendor._id,
+    menuItemId: item._id,
+    itemName: item.name,
+    price: item.price,
+    deliveryDate,
+    deliveryAddress,
+    message,
+    status: "pending",
+    createdAt: now,
+    updatedAt: now,
+  }
+  try {
+    await orders.insertOne(order)
+  } catch (error) {
+    // Two requests at the same moment: the database's unique index stops one.
+    if (error instanceof MongoServerError && error.code === 11000) {
+      res.status(409).json({ message: duplicateMessage })
+      return
+    }
+    throw error
+  }
+
+  res.status(201).json({
+    id: order._id,
+    message: `Your order for ${item.name} was sent to ${vendor.name}`,
+  })
+})
+
+/**
+ * Answer a pending order. Its vendor can send `{ "status": "accepted" }` or
+ * `"rejected"`, and its customer can send `"cancelled"`.
+ */
+ordersRouter.patch("/:id", async (req, res) => {
+  const _id = parseId(req.params.id, res)
+  if (!_id) return
+
+  const user = req.user!
+  const order = await orders.findOne({ _id })
+  const isVendor = order?.vendorId.equals(user._id) && user.role === "vendor"
+  const isCustomer = order?.customerId.equals(user._id)
+  // The same answer for other people's orders, so IDs can't be guessed.
+  if (!order || (!isVendor && !isCustomer)) {
+    res.status(404).json({ message: "Order not found" })
+    return
+  }
+
+  const { status } = (req.body ?? {}) as Record<string, unknown>
+  const allowed = isVendor
+    ? status === "accepted" || status === "rejected"
+    : status === "cancelled"
+  if (!allowed) {
+    res.status(400).json({ message: "You can't give this order that status" })
+    return
+  }
+
+  // Checking the status in the same step means only one answer can win.
+  const { matchedCount } = await orders.updateOne(
+    { _id, status: "pending" },
+    { $set: { status: status as OrderDoc["status"], updatedAt: new Date() } }
+  )
+  if (matchedCount === 0) {
+    res.status(409).json({ message: "Only pending orders can be changed" })
+    return
+  }
+  res.json({ message: `Order for ${order.itemName} ${status}` })
+})
