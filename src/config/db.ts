@@ -39,6 +39,8 @@ export type MenuDoc = {
   status?: MenuStatus
   /** Approved items can be switched off without rejecting them. */
   isActive?: boolean
+  /** Switched off because the vendor's Premium ended. */
+  pausedByPlan?: boolean
   createdAt: Date
   updatedAt: Date
 }
@@ -56,6 +58,20 @@ export type TransactionDoc = {
   amount: number
   status: TransactionStatus
   createdAt: Date
+  stripeInvoiceId?: string
+}
+
+/** A vendor's Premium subscription, copied from Stripe. */
+export type SubscriptionDoc = {
+  /** The vendor's user ID, so each vendor has one record at most. */
+  _id: ObjectId
+  stripeCustomerId: string
+  /** The rest is missing until they first subscribe. */
+  stripeSubscriptionId?: string
+  status?: string
+  currentPeriodEnd?: Date
+  cancelsAtPeriodEnd?: boolean
+  updatedAt: Date
 }
 
 export const orderStatuses = [
@@ -93,16 +109,31 @@ const db = client.db(env.dbName)
 export const users = db.collection<UserDoc>("user")
 export const menu = db.collection<MenuDoc>("menu")
 export const transactions = db.collection<TransactionDoc>("transactions")
+export const subscriptions = db.collection<SubscriptionDoc>("subscriptions")
 export const orders = db.collection<OrderDoc>("orders")
 
-/** Has the database itself refuse duplicate active orders. */
+/** Has the database itself refuse duplicates. */
 export async function createIndexes() {
-  await orders.createIndex(
-    { customerId: 1, menuItemId: 1, deliveryDate: 1 },
-    {
-      name: "one_active_order",
-      unique: true,
-      partialFilterExpression: { status: { $in: [...activeOrderStatuses] } },
-    }
-  )
+  await Promise.all([
+    orders.createIndex(
+      { customerId: 1, menuItemId: 1, deliveryDate: 1 },
+      {
+        name: "one_active_order",
+        unique: true,
+        partialFilterExpression: { status: { $in: [...activeOrderStatuses] } },
+      }
+    ),
+    transactions.createIndex(
+      { stripeInvoiceId: 1 },
+      {
+        name: "one_per_invoice",
+        unique: true,
+        partialFilterExpression: { stripeInvoiceId: { $exists: true } },
+      }
+    ),
+    subscriptions.createIndex(
+      { stripeCustomerId: 1 },
+      { name: "one_per_customer", unique: true }
+    ),
+  ])
 }

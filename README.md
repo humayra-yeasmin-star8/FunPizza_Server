@@ -16,6 +16,9 @@ Express + MongoDB API for PizzaHub, a pizza ordering and delivery platform.
 | `MONGODB_URI` | MongoDB connection string                       |
 | `DB_NAME`     | Database name (default `pizzahubdb`)            |
 | `CLIENT_URL`  | Client address, for CORS and token verification |
+| `STRIPE_SECRET_KEY` | Stripe secret key (`sk_test_...` locally) |
+| `STRIPE_PRICE_ID` | The monthly Premium price (`price_...`) |
+| `STRIPE_WEBHOOK_SECRET` | Checks that webhooks come from Stripe (`whsec_...`) |
 
 ## How requests are protected
 
@@ -58,6 +61,27 @@ These need a signed-in user. Lists take `page` and `status` (`pending`,
 You can't order your own item, or the same item twice for one date while the
 first order is pending or accepted. The server creates a unique index on
 `orders` when it starts, which enforces that second rule.
+
+### Premium subscription routes
+
+For vendors only. The vendor always comes from the token.
+
+| Route                             | Purpose                                                    |
+| --------------------------------- | ---------------------------------------------------------- |
+| `GET /api/subscription`           | Your plan, active items and last payment                   |
+| `POST /api/subscription/checkout` | Start an upgrade; returns the Stripe Checkout `url`        |
+| `PATCH /api/subscription`         | Stop renewing (`cancel: true`) or keep it (`cancel: false`) |
+
+Vendors can have 3 active menu items, or any number with Premium. If Premium
+ends, the oldest 3 stay active and the rest are paused until it's back.
+
+`POST /api/stripe/webhook` is for Stripe only. It checks Stripe's signature, and
+is the only thing that turns Premium on or saves a transaction. To receive
+webhooks locally, keep this running:
+
+```bash
+stripe listen --events checkout.session.completed,invoice.paid,invoice.payment_failed,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted --forward-to localhost:5000/api/stripe/webhook
+```
 
 ### Admin routes
 

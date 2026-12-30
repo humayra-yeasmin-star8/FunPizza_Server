@@ -8,6 +8,7 @@ import {
   type MenuDoc,
   type MenuStatus,
 } from "../../config/db.js"
+import { canActivateItem, FREE_ACTIVE_ITEMS } from "../../lib/plans.js"
 import { contains, paginate, parseId, text } from "../../lib/query.js"
 
 export const adminMenuRouter = Router()
@@ -81,11 +82,26 @@ adminMenuRouter.patch("/:id", async (req, res) => {
     return
   }
 
+  const turnsOn = status === "approved" || isActive === true
+  if (
+    turnsOn &&
+    !item.isActive &&
+    item.vendorId &&
+    !(await canActivateItem(item.vendorId))
+  ) {
+    res.status(409).json({
+      message: `This vendor already has ${FREE_ACTIVE_ITEMS} active items and needs Premium for more`,
+    })
+    return
+  }
+
   const updatedAt = new Date()
+  // An admin's choice replaces a pause from the vendor's plan ending.
+  const $unset = { pausedByPlan: "" } as const
   if (status === "approved" || status === "rejected") {
     await menu.updateOne(
       { _id },
-      { $set: { status, isActive: status === "approved", updatedAt } }
+      { $set: { status, isActive: status === "approved", updatedAt }, $unset }
     )
     res.json({ message: `${item.name} was ${status}` })
     return
@@ -96,7 +112,7 @@ adminMenuRouter.patch("/:id", async (req, res) => {
       res.status(409).json({ message: "Approve this item first" })
       return
     }
-    await menu.updateOne({ _id }, { $set: { isActive, updatedAt } })
+    await menu.updateOne({ _id }, { $set: { isActive, updatedAt }, $unset })
     res.json({
       message: `${item.name} is now ${isActive ? "on" : "off"} the menu`,
     })

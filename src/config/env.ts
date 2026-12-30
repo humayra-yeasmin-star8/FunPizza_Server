@@ -14,4 +14,7 @@ export const env = {
   dbName: process.env.DB_NAME ?? "pizzahubdb",
   // No trailing slash, so it matches the browser's Origin header exactly.
   clientUrl: required("CLIENT_URL").replace(/\/+$/, ""),
+  stripeSecretKey: required("STRIPE_SECRET_KEY"),
+  stripePriceId: required("STRIPE_PRICE_ID"),
+  stripeWebhookSecret: required("STRIPE_WEBHOOK_SECRET"),
 }
