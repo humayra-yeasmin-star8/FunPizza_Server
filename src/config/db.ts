@@ -4,17 +4,22 @@ import { env } from "./env.js"
 
 export type Role = "vendor" | "customer" | "admin"
 
-/** Users are created by Better Auth in the client app; the server reads them. */
+/** Better Auth creates users in the client app. Only admins change them here. */
 export type UserDoc = {
   _id: ObjectId
   name: string
   email: string
+  emailVerified?: boolean
   image?: string | null
   role?: Role
   isBlocked?: boolean
+  createdAt: Date
 }
 
-export type MenuCategory = "pizzas" | "drinks" | "sides"
+export const menuCategories = ["pizzas", "drinks", "sides"] as const
+export type MenuCategory = (typeof menuCategories)[number]
+
+export type MenuStatus = "pending" | "approved" | "rejected"
 
 export type MenuDoc = {
   _id: ObjectId
@@ -28,6 +33,29 @@ export type MenuDoc = {
   bestSeller?: boolean
   spicy?: boolean
   veg?: boolean
+  /** Who submitted it. Missing on PizzaHub's own items. */
+  vendorId?: ObjectId
+  /** New items start as "pending" until an admin reviews them. */
+  status?: MenuStatus
+  /** Approved items can be switched off without rejecting them. */
+  isActive?: boolean
+  createdAt: Date
+  updatedAt: Date
+}
+
+/** Only these items may be shown to the public. */
+export const publishedMenu = { status: "approved", isActive: true } as const
+
+export type TransactionStatus = "pending" | "paid" | "failed"
+
+/** A vendor's payment for a subscription plan. */
+export type TransactionDoc = {
+  _id: ObjectId
+  vendorId: ObjectId
+  plan: string
+  amount: number
+  status: TransactionStatus
+  createdAt: Date
 }
 
 // The driver connects on the first query and then reuses the connection.
@@ -36,3 +64,4 @@ const db = client.db(env.dbName)
 
 export const users = db.collection<UserDoc>("user")
 export const menu = db.collection<MenuDoc>("menu")
+export const transactions = db.collection<TransactionDoc>("transactions")

@@ -1,11 +1,15 @@
 import { Router } from "express"
 import type { Filter, Sort } from "mongodb"
 
-import { menu, type MenuCategory, type MenuDoc } from "../config/db.js"
+import {
+  menu,
+  menuCategories,
+  publishedMenu,
+  type MenuDoc,
+} from "../config/db.js"
+import { text } from "../lib/query.js"
 
 export const menuRouter = Router()
-
-const categories: MenuCategory[] = ["pizzas", "drinks", "sides"]
 
 // Ending on _id keeps the order the same when two items tie.
 const sorts = new Map<unknown, Sort>([
@@ -16,24 +20,24 @@ const defaultSort: Sort = { bestSeller: -1, name: 1, _id: 1 }
 
 /** The public menu. Unknown filter values are ignored. */
 menuRouter.get("/", async (req, res) => {
-  const { category, location, sort } = req.query
+  const { category, sort } = req.query
 
-  const filter: Filter<MenuDoc> = {}
+  const filter: Filter<MenuDoc> = { ...publishedMenu }
   if (category === "best-sellers") {
     filter.bestSeller = true
   } else {
-    const match = categories.find((item) => item === category)
+    const match = menuCategories.find((item) => item === category)
     if (match) filter.category = match
   }
-  // Only plain text, so a query can't smuggle in a MongoDB operator.
-  if (typeof location === "string" && location) filter.location = location
+  const location = text(req.query.location)
+  if (location) filter.location = location
 
   const [items, locations] = await Promise.all([
     menu
       .find(filter)
       .sort(sorts.get(sort) ?? defaultSort)
       .toArray(),
-    menu.distinct("location"),
+    menu.distinct("location", publishedMenu),
   ])
 
   res.json({

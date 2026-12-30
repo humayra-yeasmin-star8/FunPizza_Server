@@ -3,6 +3,7 @@ import express from "express"
 
 import { env } from "./config/env.js"
 import { errorHandler, notFound } from "./middleware/error.js"
+import { adminRouter } from "./routes/admin/index.js"
 import { meRouter } from "./routes/me.js"
 import { menuRouter } from "./routes/menu.js"
 
@@ -17,6 +18,7 @@ app.get("/", (_req, res) => {
 
 app.use("/api/me", meRouter)
 app.use("/api/menu", menuRouter)
+app.use("/api/admin", adminRouter)
 
 app.use(notFound)
 app.use(errorHandler)
