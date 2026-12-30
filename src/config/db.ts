@@ -106,7 +106,7 @@ export type OrderDoc = {
 const client = new MongoClient(env.mongodbUri)
 const db = client.db(env.dbName)
 
-export const users = db.collection<UserDoc>("user")
+export const users = db.collection<UserDoc>("users")
 export const menu = db.collection<MenuDoc>("menuItems")
 export const transactions = db.collection<TransactionDoc>("transactions")
 export const subscriptions = db.collection<SubscriptionDoc>("subscriptions")
