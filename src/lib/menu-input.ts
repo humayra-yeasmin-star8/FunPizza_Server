@@ -1,11 +1,11 @@
 import { menuCategories, type MenuDoc } from "../config/db.js"
-import { isImgbbUrl } from "./imgbb.js"
 
 const MAX_NAME = 80
 const MAX_DESCRIPTION = 500
 const MAX_LOCATION = 60
 const MAX_PRICE = 1000
 const MAX_INGREDIENTS = 20
+const MAX_URL = 2000
 
 type MenuInput = Pick<
   MenuDoc,
@@ -15,6 +15,13 @@ type MenuInput = Pick<
 /** Plain text without extra spaces. Anything else becomes "". */
 function clean(value: unknown): string {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ") : ""
+}
+
+/** Only https, because browsers block or warn about anything else. */
+function isImageUrl(value: string): boolean {
+  if (value.length > MAX_URL || !URL.canParse(value)) return false
+  const url = new URL(value)
+  return url.protocol === "https:" && !url.username && !url.password
 }
 
 /**
@@ -59,7 +66,7 @@ export function readMenuInput(body: unknown): string | MenuInput {
 
   const fields = { name, category, description, price, location, ingredients }
   if (input.image === undefined) return fields
-  if (typeof input.image !== "string" || !isImgbbUrl(input.image))
-    return "Upload a photo of the item"
-  return { ...fields, image: input.image }
+  const image = typeof input.image === "string" ? input.image.trim() : ""
+  if (!isImageUrl(image)) return "Enter an image URL that starts with https://"
+  return { ...fields, image }
 }

@@ -19,7 +19,6 @@ Express + MongoDB API for PizzaHub, a pizza ordering and delivery platform.
 | `STRIPE_SECRET_KEY` | Stripe secret key (`sk_test_...` locally) |
 | `STRIPE_PRICE_ID` | The monthly Premium price (`price_...`) |
 | `STRIPE_WEBHOOK_SECRET` | Checks that webhooks come from Stripe (`whsec_...`) |
-| `IMGBB_API_KEY` | Uploads vendors' menu photos ([get one](https://api.imgbb.com)) |
 
 ## How requests are protected
 
@@ -71,7 +70,6 @@ These need a vendor's token, and only ever touch that vendor's own things.
 | Route                         | Purpose                                                        |
 | ----------------------------- | -------------------------------------------------------------- |
 | `GET /api/vendor/overview`    | Dashboard totals and plan                                      |
-| `POST /api/vendor/photos`     | Upload a JPG, PNG or WebP (the body, up to 5 MB) to ImgBB      |
 | `GET /api/vendor/menu`        | Your items (`page`, `search`, `status`)                        |
 | `GET /api/vendor/menu/:id`    | One of your items                                              |
 | `POST /api/vendor/menu`       | Add an item. It's pending until an admin approves it           |
