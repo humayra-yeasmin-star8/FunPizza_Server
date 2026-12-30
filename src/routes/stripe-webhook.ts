@@ -36,7 +36,13 @@ stripeWebhookRouter.post(
         await syncFor(customer)
         break
       }
-      case "checkout.session.completed":
+      case "checkout.session.completed": {
+        const { invoice, customer } = event.data.object
+        const invoiceId = typeof invoice === "string" ? invoice : invoice?.id
+        await syncFor(customer)
+        if (invoiceId) await recordInvoice(invoiceId)
+        break
+      }
       case "customer.subscription.created":
       case "customer.subscription.updated":
       case "customer.subscription.deleted":

@@ -1,6 +1,6 @@
 import { Router } from "express"
 
-import { subscriptions, transactions } from "../config/db.js"
+import { transactions, users } from "../config/db.js"
 import { env } from "../config/env.js"
 import {
   getCustomerId,
@@ -19,9 +19,9 @@ subscriptionRouter.use(verifyToken, requireRole("vendor"))
 
 /** The signed-in vendor's plan. */
 subscriptionRouter.get("/", async (req, res) => {
-  const vendorId = req.user!._id
-  const [subscription, activeItems, lastPayment, price] = await Promise.all([
-    subscriptions.findOne({ _id: vendorId }),
+  const vendor = req.user!
+  const vendorId = vendor._id
+  const [activeItems, lastPayment, price] = await Promise.all([
     countActiveItems(vendorId),
     transactions.findOne(
       { vendorId, status: "paid" },
@@ -31,10 +31,10 @@ subscriptionRouter.get("/", async (req, res) => {
   ])
 
   res.json({
-    isPremium: isPremium(subscription),
-    status: subscription?.status ?? null,
-    currentPeriodEnd: subscription?.currentPeriodEnd ?? null,
-    cancelsAtPeriodEnd: subscription?.cancelsAtPeriodEnd ?? false,
+    isPremium: isPremium(vendor),
+    status: vendor.subscriptionStatus ?? null,
+    currentPeriodEnd: vendor.subscriptionExpiresAt ?? null,
+    cancelsAtPeriodEnd: vendor.subscriptionCancels ?? false,
     activeItems,
     freeActiveItems: FREE_ACTIVE_ITEMS,
     price,
@@ -51,14 +51,14 @@ subscriptionRouter.post("/checkout", async (req, res) => {
 
   // Ask Stripe first, in case a webhook hasn't arrived yet.
   await syncSubscription(customer)
-  const subscription = await subscriptions.findOne({ _id: vendor._id })
-  if (isPremium(subscription)) {
+  const current = await users.findOne({ _id: vendor._id })
+  if (isPremium(current)) {
     res.status(409).json({ message: "You already have Premium" })
     return
   }
 
   // A renewal failed: pay that bill instead of starting a second subscription.
-  const status = subscription?.status ?? ""
+  const status = current?.subscriptionStatus ?? ""
   if (["past_due", "unpaid", "incomplete"].includes(status)) {
     const { data } = await stripe.invoices.list({
       customer,
@@ -104,16 +104,17 @@ subscriptionRouter.patch("/", async (req, res) => {
     return
   }
 
-  const subscription = await subscriptions.findOne({ _id: req.user!._id })
-  if (!isPremium(subscription) || !subscription?.stripeSubscriptionId) {
+  const vendor = req.user!
+  const { stripeCustomerId, stripeSubscriptionId } = vendor
+  if (!isPremium(vendor) || !stripeCustomerId || !stripeSubscriptionId) {
     res.status(409).json({ message: "You don't have Premium right now" })
     return
   }
 
-  await stripe.subscriptions.update(subscription.stripeSubscriptionId, {
+  await stripe.subscriptions.update(stripeSubscriptionId, {
     cancel_at_period_end: cancel,
   })
-  await syncSubscription(subscription.stripeCustomerId)
+  await syncSubscription(stripeCustomerId)
   res.json({
     message: cancel
       ? "Premium won't renew. You can use it until the paid period ends."

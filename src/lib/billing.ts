@@ -1,18 +1,15 @@
 import type { ObjectId } from "mongodb"
 import Stripe from "stripe"
 
-import { subscriptions, transactions, type UserDoc } from "../config/db.js"
+import { transactions, users, type UserDoc } from "../config/db.js"
 import { env } from "../config/env.js"
 import { isPaidStatus, pauseExtraItems, resumePausedItems } from "./plans.js"
 
 export const stripe = new Stripe(env.stripeSecretKey)
 
-const PLAN_NAME = "Premium monthly"
-
 /** The vendor's Stripe customer, created the first time they upgrade. */
 export async function getCustomerId(vendor: UserDoc): Promise<string> {
-  const saved = await subscriptions.findOne({ _id: vendor._id })
-  if (saved) return saved.stripeCustomerId
+  if (vendor.stripeCustomerId) return vendor.stripeCustomerId
 
   const vendorId = String(vendor._id)
   const customer = await stripe.customers.create(
@@ -20,10 +17,9 @@ export async function getCustomerId(vendor: UserDoc): Promise<string> {
     // Two clicks at once still make only one customer.
     { idempotencyKey: `customer-${vendorId}` }
   )
-  await subscriptions.updateOne(
+  await users.updateOne(
     { _id: vendor._id },
-    { $setOnInsert: { stripeCustomerId: customer.id, updatedAt: new Date() } },
-    { upsert: true }
+    { $set: { stripeCustomerId: customer.id } }
   )
   return customer.id
 }
@@ -33,8 +29,8 @@ export async function getCustomerId(vendor: UserDoc): Promise<string> {
  * Stripe for the current state, so late or repeated webhooks do no harm.
  */
 export async function syncSubscription(customerId: string) {
-  const saved = await subscriptions.findOne({ stripeCustomerId: customerId })
-  if (!saved) return
+  const vendor = await users.findOne({ stripeCustomerId: customerId })
+  if (!vendor) return
 
   // Newest first. A paid one counts more than a newer unpaid one.
   const { data } = await stripe.subscriptions.list({
@@ -46,25 +42,35 @@ export async function syncSubscription(customerId: string) {
   if (!current) return
 
   const periodEnd = current.items.data[0]?.current_period_end
-  await subscriptions.updateOne(
-    { _id: saved._id },
+  const paid = isPaidStatus(current.status)
+  await users.updateOne(
+    { _id: vendor._id },
     {
       $set: {
-        stripeSubscriptionId: current.id,
-        status: current.status,
-        cancelsAtPeriodEnd:
+        subscriptionPlan: paid ? "premium" : "free",
+        ...(periodEnd && { subscriptionExpiresAt: new Date(periodEnd * 1000) }),
+        subscriptionStatus: current.status,
+        subscriptionCancels:
           current.cancel_at_period_end || current.cancel_at !== null,
-        ...(periodEnd && { currentPeriodEnd: new Date(periodEnd * 1000) }),
-        updatedAt: new Date(),
+        stripeSubscriptionId: current.id,
       },
     }
   )
 
-  if (isPaidStatus(current.status)) {
-    await resumePausedItems(saved._id)
-  } else if (isPaidStatus(saved.status)) {
-    await pauseExtraItems(saved._id)
+  if (paid) {
+    await resumePausedItems(vendor._id)
+  } else if (vendor.subscriptionPlan === "premium") {
+    await pauseExtraItems(vendor._id)
   }
+}
+
+/** The Stripe Checkout payment that started a subscription. */
+async function findSessionId(subscription: string): Promise<string | null> {
+  const { data } = await stripe.checkout.sessions.list({
+    subscription,
+    limit: 1,
+  })
+  return data[0]?.id ?? null
 }
 
 /** Saves an invoice as one transaction, however often Stripe reports it. */
@@ -76,6 +82,15 @@ export async function recordInvoice(invoiceId: string) {
   const paid = invoice.status === "paid"
   if (!paid && !invoice.attempted) return
 
+  const subscription = invoice.parent?.subscription_details?.subscription
+  const stripeSubscriptionId =
+    (typeof subscription === "string" ? subscription : subscription?.id) ?? null
+  // Only the first payment goes through Checkout. Renewals are automatic.
+  const stripeSessionId =
+    stripeSubscriptionId && invoice.billing_reason === "subscription_create"
+      ? await findSessionId(stripeSubscriptionId)
+      : null
+
   await transactions.updateOne(
     { stripeInvoiceId: invoiceId },
     {
@@ -83,10 +98,13 @@ export async function recordInvoice(invoiceId: string) {
         // Stripe counts in cents.
         amount: (paid ? invoice.amount_paid : invoice.amount_due) / 100,
         status: paid ? "paid" : "failed",
+        stripeSessionId,
       },
       $setOnInsert: {
         vendorId,
-        plan: PLAN_NAME,
+        plan: "premium",
+        currency: invoice.currency,
+        stripeSubscriptionId,
         createdAt: new Date(invoice.created * 1000),
       },
     },
@@ -99,8 +117,8 @@ async function findVendor(
 ): Promise<ObjectId | null> {
   const id = typeof customer === "string" ? customer : customer?.id
   if (!id) return null
-  const saved = await subscriptions.findOne({ stripeCustomerId: id })
-  return saved?._id ?? null
+  const vendor = await users.findOne({ stripeCustomerId: id })
+  return vendor?._id ?? null
 }
 
 let price: Promise<number | null> | undefined

@@ -3,9 +3,9 @@ import type { ObjectId } from "mongodb"
 import {
   menu,
   publishedMenu,
-  subscriptions,
+  users,
   type MenuDoc,
-  type SubscriptionDoc,
+  type UserDoc,
 } from "../config/db.js"
 
 /** How many active menu items a vendor can have without Premium. */
@@ -18,24 +18,13 @@ export function isPaidStatus(status: string | undefined) {
   return status !== undefined && paidStatuses.includes(status)
 }
 
-/** Premium needs a paid subscription whose paid period hasn't run out. */
-export function isPremium(subscription: SubscriptionDoc | null): boolean {
+/** Whether a vendor has Premium, and its paid period hasn't run out. */
+export function isPremium(vendor: UserDoc | null | undefined): boolean {
   return (
-    isPaidStatus(subscription?.status) &&
-    subscription?.currentPeriodEnd !== undefined &&
-    subscription.currentPeriodEnd > new Date()
+    vendor?.subscriptionPlan === "premium" &&
+    Boolean(vendor.subscriptionExpiresAt) &&
+    vendor.subscriptionExpiresAt! > new Date()
   )
-}
-
-/** Every vendor with Premium right now. The same rule as `isPremium`. */
-export async function premiumVendorIds(): Promise<Set<string>> {
-  const premium = await subscriptions
-    .find({
-      status: { $in: paidStatuses },
-      currentPeriodEnd: { $gt: new Date() },
-    })
-    .toArray()
-  return new Set(premium.map((subscription) => String(subscription._id)))
 }
 
 export function countActiveItems(vendorId: ObjectId) {
@@ -45,16 +34,16 @@ export function countActiveItems(vendorId: ObjectId) {
 /** Whether a vendor's plan allows this many active items. */
 async function planAllows(vendorId: ObjectId, activeItems: number) {
   if (activeItems <= FREE_ACTIVE_ITEMS) return true
-  return isPremium(await subscriptions.findOne({ _id: vendorId }))
+  return isPremium(await users.findOne({ _id: vendorId }))
 }
 
 /**
- * Puts an approved item on the menu. Returns false and leaves it off if the
- * vendor's plan has no room for it.
+ * Approves an item and puts it on the menu. Returns false and leaves it as it
+ * was if the vendor's plan has no room for it.
  */
 export async function activateItem(item: MenuDoc): Promise<boolean> {
   const { _id, vendorId } = item
-  if (item.isActive) return true
+  if (item.status === "approved") return true
   if (
     vendorId &&
     !(await planAllows(vendorId, (await countActiveItems(vendorId)) + 1))
@@ -63,9 +52,9 @@ export async function activateItem(item: MenuDoc): Promise<boolean> {
   }
 
   await menu.updateOne(
-    { _id, status: "approved" },
+    { _id, status: item.status },
     {
-      $set: { isActive: true, updatedAt: new Date() },
+      $set: { status: "approved", updatedAt: new Date() },
       $unset: { pausedByPlan: "" },
     }
   )
@@ -75,7 +64,7 @@ export async function activateItem(item: MenuDoc): Promise<boolean> {
     vendorId &&
     !(await planAllows(vendorId, await countActiveItems(vendorId)))
   ) {
-    await menu.updateOne({ _id }, { $set: { isActive: false } })
+    await menu.updateOne({ _id }, { $set: { status: "inactive" } })
     return false
   }
   return true
@@ -90,16 +79,16 @@ export async function pauseExtraItems(vendorId: ObjectId) {
     .toArray()
   await menu.updateMany(
     { _id: { $in: extra.map((item) => item._id) } },
-    { $set: { isActive: false, pausedByPlan: true, updatedAt: new Date() } }
+    { $set: { status: "inactive", pausedByPlan: true, updatedAt: new Date() } }
   )
 }
 
 /** Premium is back: turn on the items that were paused when it ended. */
 export async function resumePausedItems(vendorId: ObjectId) {
   await menu.updateMany(
-    { vendorId, pausedByPlan: true, status: "approved" },
+    { vendorId, pausedByPlan: true, status: "inactive" },
     {
-      $set: { isActive: true, updatedAt: new Date() },
+      $set: { status: "approved", updatedAt: new Date() },
       $unset: { pausedByPlan: "" },
     }
   )
